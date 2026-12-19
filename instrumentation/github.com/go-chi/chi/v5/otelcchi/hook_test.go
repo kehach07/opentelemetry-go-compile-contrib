@@ -20,6 +20,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"go.opentelemetry.io/otelc/pkg/hook/hooktest"
+
+	httpsemconv "go.opentelemetry.io/otelc-contrib/instrumentation/net/http/otelchttp/semconv"
 )
 
 func setupContextTracer(t *testing.T) (*tracetest.SpanRecorder, trace.Tracer) {
@@ -385,4 +387,26 @@ func TestRouteHTTP_ConcurrentRequests(t *testing.T) {
 		assert.Equal(t, "GET /items/{id}", s.Name())
 		assert.Equal(t, "/items/{id}", spanAttrsMap(s)["http.route"])
 	}
+}
+
+func TestRouteHTTP_RecordsRouteOnServerRouteHolder(t *testing.T) {
+	_, tr := setupContextTracer(t)
+	ctx := httpsemconv.WithServerRoute(context.Background())
+	_, span := tr.Start(ctx, http.MethodGet)
+	defer span.End()
+
+	mx := chi.NewRouter()
+	rec := httptest.NewRecorder()
+	rctx := chi.NewRouteContext()
+	req := httptest.NewRequest(http.MethodGet, "/c/items/8", nil).
+		WithContext(context.WithValue(ctx, chi.RouteCtxKey, rctx))
+
+	ictx := hooktest.NewMockHookContext(mx, rec, req)
+	BeforeRouteHTTP(ictx, mx, rec, req)
+	rctx.RoutePatterns = append(rctx.RoutePatterns, "/c/items/{id}")
+	AfterRouteHTTP(ictx)
+
+	got, ok := httpsemconv.ServerRoute(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "/c/items/{id}", got)
 }
